@@ -1,0 +1,54 @@
+import bpy
+import http.server
+import socketserver
+import threading
+import queue
+
+PORT = 11000
+code_queue = queue.Queue()
+
+class BlenderCommandHandler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        content_length = int(self.headers['Content-Length'])
+        post_data = self.rfile.read(content_length).decode('utf-8')
+        
+        # Masukkan kode ke dalam antrean untuk dieksekusi di main thread Blender
+        code_queue.put(post_data)
+        
+        self.send_response(200)
+        self.send_header('Content-type', 'text/plain')
+        self.end_headers()
+        self.wfile.write(b"Code received and queued")
+
+    def log_message(self, format, *args):
+        return  # Matikan log di konsol agar rapi
+
+# Jalankan server HTTP di background thread
+def run_server():
+    # Menghindari error 'Address already in use' jika dijalankan ulang
+    socketserver.TCPServer.allow_reuse_address = True
+    with socketserver.TCPServer(("localhost", PORT), BlenderCommandHandler) as httpd:
+        print(f"Blender Bridge active on port {PORT}")
+        httpd.serve_forever()
+
+# Mulai thread
+server_thread = threading.Thread(target=run_server, daemon=True)
+server_thread.start()
+
+# Cek antrean kode di main thread Blender (agar aman dan tidak crash)
+def execute_queued_code():
+    while not code_queue.empty():
+        code = code_queue.get()
+        try:
+            print("Executing code from Antigravity...")
+            global_dict = {'bpy': bpy}
+            exec(code, global_dict)
+        except Exception as e:
+            print("Error executing code:", e)
+    return 0.1  # Periksa setiap 0.1 detik
+
+# Daftarkan timer ke Blender
+if not bpy.app.timers.is_registered(execute_queued_code):
+    bpy.app.timers.register(execute_queued_code)
+
+print(f"Blender siap menerima perintah di http://localhost:{PORT}")
